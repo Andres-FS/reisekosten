@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reisekosten teilen (live mit Firebase)</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #111827; --muted: #94a3b8; --text: #e5e7eb;
+      --accent: #22c55e; --border: #1f2937; --danger: #ef4444; --orange:#fbbf24;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;
+      background:linear-gradient(180deg,#0b1220,#0f172a 25%,#0f172a);color:var(--text)}
+    header{padding:28px 20px 8px;text-align:center}
+    header h1{margin:0 0 8px;font-size:1.6rem}
+    header p{margin:0;color:var(--muted)}
+    .container{max-width:1100px;margin:20px auto 60px;padding:0 16px;display:grid;gap:16px}
+    @media(min-width:980px){.container{grid-template-columns:1.05fr 1fr}}
+    .card{background:linear-gradient(180deg,rgba(17,24,39,.9),rgba(17,24,39,.7));
+      border:1px solid var(--border);border-radius:14px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.25);backdrop-filter:blur(6px)}
+    .card h2{margin:0 0 12px;font-size:1.1rem}
+    .row{display:grid;gap:10px}
+    @media(min-width:680px){.row--form{grid-template-columns:1fr 1fr 1fr 1fr 1fr}}
+    label{display:block;font-size:.85rem;color:var(--muted);margin:2px 0 6px}
+    select,input[type="number"],input[type="text"]{width:100%;padding:10px 12px;border:1px solid var(--border);
+      border-radius:10px;background:#0b1220;color:var(--text);outline:none}
+    select:focus,input:focus{border-color:#334155}
+    .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+    button{appearance:none;border:1px solid var(--border);background:#0b1220;color:var(--text);
+      padding:10px 14px;border-radius:10px;cursor:pointer;font-weight:600}
+    button.primary{background:linear-gradient(180deg,#16a34a,#16a34a 40%,#15803d);border-color:#15803d}
+    button.secondary{background:linear-gradient(180deg,#1e293b,#0b1220)}
+    button.danger{background:linear-gradient(180deg,#ef4444,#b91c1c);border-color:#7f1d1d}
+    table{width:100%;border-collapse:collapse;border-radius:12px;overflow:hidden}
+    th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:middle;font-size:.95rem}
+    th{color:var(--muted);font-weight:600}
+    tr:hover td{background:rgba(2,6,23,.35)}
+    .tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.78rem;background:rgba(96,165,250,.12);border:1px solid rgba(96,165,250,.35);color:#bfdbfe}
+    .muted{color:var(--muted)} .green{color:#34d399;font-weight:700} .red{color:#fca5a5;font-weight:700}
+    .orange{color:#fbbf24;font-weight:700} .flex{display:flex;align-items:center;gap:8px}
+    .right{text-align:right} .small{font-size:.85rem} .nowrap{white-space:nowrap}
+    .empty{color:var(--muted);border:1px dashed var(--border);padding:12px;border-radius:10px;text-align:center}
+    .settlement-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:rgba(2,6,23,.25)}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Kroatien-Kosten fair aufteilen</h1>
+    <p>6 Personen: Valeri • Irina • Ricky • Andres • Isabel • Annika</p>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>Ausgabe hinzufügen</h2>
+      <div class="row row--form">
+        <div>
+          <label for="payer">Gezahlt von</label>
+          <select id="payer"></select>
+        </div>
+        <div>
+          <label for="category">Kategorie</label>
+          <select id="category"></select>
+        </div>
+        <div>
+          <label for="amount">Betrag (€)</label>
+          <input id="amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="z. B. 45,90" />
+        </div>
+        <div>
+          <label for="note">Notiz (optional)</label>
+          <input id="note" type="text" maxlength="80" placeholder="z. B. Autobahn-Maut A1" />
+        </div>
+        <div>
+          <label>&nbsp;</label>
+          <button class="primary" id="addBtn">Hinzufügen</button>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="secondary" id="shareLinkBtn">Link kopieren</button>
+        <button class="secondary" id="exportBtn">Export (Backup)</button>
+        <button class="danger" id="wipeBtn">Alle Einträge löschen</button>
+        <span class="small muted">Daten liegen in Firestore (live synchronisiert)</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Ausgaben</h2>
+      <div id="expensesWrap"></div>
+    </section>
+
+    <section class="card">
+      <h2>Übersicht & Salden</h2>
+      <div style="display:grid;grid-template-columns:1fr;gap:14px">
+        <div>
+          <table id="summaryTable">
+            <thead>
+              <tr>
+                <th>Person</th>
+                <th class="right">Bezahlt</th>
+                <th class="right">Soll-Anteil</th>
+                <th class="right">Saldo</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+            <tfoot>
+              <tr>
+                <th>Gesamt</th>
+                <th class="right" id="totalPaid">–</th>
+                <th class="right" id="totalShare">–</th>
+                <th class="right">= 0,00 €</th>
+              </tr>
+            </tfoot>
+          </table>
+          <p class="small muted" id="roundingNote"></p>
+        </div>
+        <div>
+          <h3 class="small muted" style="margin:0 0 6px;">Ausgleichszahlungen</h3>
+          <div id="settlements"></div>
+        </div>
+      </div>
+      <p class="small muted">Positive Salden bekommen Geld, negative zahlen. Ziel: am Ende alle gleich viel.</p>
+    </section>
+  </main>
+
+  <script type="module">
+    // Firebase SDK (Modular, via CDN)
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
+    import {
+      getFirestore, collection, addDoc, serverTimestamp,
+      query, orderBy, onSnapshot, deleteDoc, doc, updateDoc, getDocs
+    } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+
+    // Deine Firebase-Konfiguration (von dir geliefert)
+    const firebaseConfig = {
+      apiKey: "AIzaSyDZpqsIlJ3KWl0J-m32T1-MW863u-wrj5M",
+      authDomain: "kosten-kroatien-92c27.firebaseapp.com",
+      projectId: "kosten-kroatien-92c27",
+      storageBucket: "kosten-kroatien-92c27.firebasestorage.app",
+      messagingSenderId: "625010380907",
+      appId: "1:625010380907:web:d9cfd789ab3ac45fe3612e"
+    };
+
+    // App & DB
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    // Konfiguration
+    const PEOPLE = ["Valeri","Irina","Ricky","Andres","Isabel","Annika"];
+    const CATEGORIES = ["Vignetten","Tank","Maut","Frühstück"];
+    // Wähle eine nicht leicht zu ratende Trip-ID (gerne länger/„geheim“ machen)
+    const TRIP_ID = (() => {
+      const q = new URLSearchParams(location.search);
+      const fromQuery = q.get("trip");
+      const fromHash = location.hash ? location.hash.slice(1) : "";
+      const raw = fromQuery || fromHash || "kroatien-2025";
+      // sanitize (alnum, underscore, dash), max 60 chars
+      return (raw.match(/[A-Za-z0-9_-]/g) || []).join("").slice(0,60) || "trip";
+    })();
+
+    // Collection-Referenz
+    const expensesCol = collection(db, `trips/${TRIP_ID}/expenses`);
+    const expensesQuery = query(expensesCol, orderBy("timestamp", "asc"));
+
+    // UI-Referenzen
+    const elPayer = document.getElementById("payer");
+    const elCategory = document.getElementById("category");
+    const elAmount = document.getElementById("amount");
+    const elNote = document.getElementById("note");
+    const elAdd = document.getElementById("addBtn");
+    const elExport = document.getElementById("exportBtn");
+    const elWipe = document.getElementById("wipeBtn");
+
+    const elExpensesWrap = document.getElementById("expensesWrap");
+    const elSummaryBody = document.querySelector("#summaryTable tbody");
+    const elTotalPaid = document.getElementById("totalPaid");
+    const elTotalShare = document.getElementById("totalShare");
+    const elSettlements = document.getElementById("settlements");
+    const elRoundingNote = document.getElementById("roundingNote");
+
+    // Selects füllen
+    function populateSelect(el, items){
+      el.innerHTML = items.map(v => `<option value="${v}">${v}</option>`).join("");
+    }
+    populateSelect(elPayer, PEOPLE);
+    populateSelect(elCategory, CATEGORIES);
+
+    // Formatierung
+    const fmt = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+    const fmtNum = cents => fmt.format(cents / 100);
+
+    function euroToCents(input){
+      if (typeof input === "number") return Math.round(input * 100);
+      const clean = String(input).trim().replace(/\./g,"").replace(",",".");
+      const val = Number(clean);
+      if (!isFinite(val) || val <= 0) return null;
+      return Math.round(val * 100);
+    }
+    function esc(s){return String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");}
+
+    // Zustand (aus Firestore)
+    let expenses = []; // [{id, payer, category, amountCents, note, timestamp}]
+
+    // Live-Listener
+    onSnapshot(expensesQuery, (snap) => {
+      expenses = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderExpenses();
+      renderSummaryAndSettlements();
+    });
+
+    // CRUD
+    async function addExpense(){
+      const payer = elPayer.value;
+      const category = elCategory.value;
+      const amountCents = euroToCents(elAmount.value);
+      const note = elNote.value.trim();
+
+      if (!PEOPLE.includes(payer)) return alert("Bitte eine gültige Person wählen.");
+      if (!CATEGORIES.includes(category)) return alert("Bitte eine gültige Kategorie wählen.");
+      if (amountCents === null || amountCents <= 0) return alert("Bitte Betrag > 0 eingeben.");
+
+      await addDoc(expensesCol, {
+        payer, category, amountCents, note,
+        timestamp: serverTimestamp()
+      });
+
+      elAmount.value = "";
+      elNote.value = "";
+    }
+
+    async function deleteExpense(id){
+      if (!confirm("Diese Ausgabe wirklich löschen?")) return;
+      await deleteDoc(doc(db, `trips/${TRIP_ID}/expenses/${id}`));
+    }
+
+    async function editExpense(id){
+      const e = expenses.find(x => x.id === id);
+      if (!e) return;
+      const newAmountStr = prompt(`Betrag in € ändern (aktuell: ${fmtNum(e.amountCents)}).`, (e.amountCents/100).toFixed(2).replace(".",","));
+      if (newAmountStr === null) return;
+      const cents = euroToCents(newAmountStr);
+      if (cents === null || cents <= 0) return alert("Ungültiger Betrag.");
+
+      const newNote = prompt("Notiz ändern (leer lassen für keine Notiz):", e.note || "");
+      const newCat = prompt("Kategorie ändern (Vignetten, Tank, Maut, Frühstück):", e.category || "");
+      if (newCat === null || !CATEGORIES.includes(newCat.trim())) return alert("Ungültige Kategorie.");
+
+      await updateDoc(doc(db, `trips/${TRIP_ID}/expenses/${id}`), {
+        amountCents: cents,
+        note: (newNote || "").trim(),
+        category: newCat.trim()
+      });
+    }
+
+    async function wipeAll(){
+      if (!confirm("Wirklich ALLE Einträge löschen?")) return;
+      const qs = await getDocs(expensesCol);
+      const ops = [];
+      qs.forEach(d => ops.push(deleteDoc(d.ref)));
+      await Promise.all(ops);
+    }
+
+    // Render Ausgaben
+    function renderExpenses(){
+      if (expenses.length === 0){
+        elExpensesWrap.innerHTML = '<div class="empty">Noch keine Ausgaben. Tragt oben eure Kosten ein.</div>';
+        return;
+      }
+      const rows = expenses.map(e => {
+        const date = e.timestamp?.toDate ? e.timestamp.toDate() : (e.timestamp || null);
+        const dateStr = date ? new Date(date).toLocaleString("de-DE",{dateStyle:"short",timeStyle:"short"}) : "";
+        const note = e.note ? `<div class="small muted">${esc(e.note)}</div>` : "";
+        return `
+          <tr>
+            <td class="nowrap"><strong>${esc(e.payer)}</strong></td>
+            <td><span class="tag">${esc(e.category)}</span>${note}</td>
+            <td class="right">${fmtNum(e.amountCents)}</td>
+            <td class="small muted nowrap">${dateStr}</td>
+            <td class="right">
+              <button class="secondary" data-edit="${e.id}">✎</button>
+              <button class="danger" data-del="${e.id}">✕</button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      elExpensesWrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Person</th>
+              <th>Details</th>
+              <th class="right">Betrag</th>
+              <th>Datum</th>
+              <th class="right">Aktion</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+
+      elExpensesWrap.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => deleteExpense(b.dataset.del)));
+      elExpensesWrap.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => editExpense(b.dataset.edit)));
+    }
+
+    // Berechnung
+    function computeTotalsByPerson(list){
+      const map = Object.fromEntries(PEOPLE.map(p => [p, 0]));
+      let total = 0;
+      for (const e of list){
+        map[e.payer] += e.amountCents;
+        total += e.amountCents;
+      }
+      return { byPerson: map, totalCents: total };
+    }
+
+    function computeShares(totalCents, n){
+      const base = Math.floor(totalCents / n);
+      const rem = totalCents % n;
+      const shares = PEOPLE.map((_, i) => base + (i < rem ? 1 : 0));
+      return { shares, remainder: rem };
+    }
+
+    function computeBalances(byPerson, shares){
+      return PEOPLE.map((p, i) => ({
+        person: p,
+        paid: byPerson[p],
+        share: shares[i],
+        balance: byPerson[p] - shares[i]
+      }));
+    }
+
+    function computeSettlements(balances){
+      const debtors = [], creditors = [];
+      for (const b of balances){
+        if (b.balance < 0) debtors.push({ person: b.person, amount: -b.balance });
+        else if (b.balance > 0) creditors.push({ person: b.person, amount: b.balance });
+      }
+      debtors.sort((a,b)=>b.amount-a.amount);
+      creditors.sort((a,b)=>b.amount-a.amount);
+
+      const transfers = [];
+      let i=0, j=0;
+      while (i<debtors.length && j<creditors.length){
+        const pay = Math.min(debtors[i].amount, creditors[j].amount);
+        if (pay>0){
+          transfers.push({ from: debtors[i].person, to: creditors[j].person, amountCents: pay });
+          debtors[i].amount -= pay;
+          creditors[j].amount -= pay;
+        }
+        if (debtors[i].amount <= 0) i++;
+        if (creditors[j].amount <= 0) j++;
+      }
+      return transfers;
+    }
+
+    // Render Summary + Settlements
+    function renderSummaryAndSettlements(){
+      const { byPerson, totalCents } = computeTotalsByPerson(expenses);
+      const { shares, remainder } = computeShares(totalCents, PEOPLE.length);
+      const balances = computeBalances(byPerson, shares);
+
+      elSummaryBody.innerHTML = PEOPLE.map((p, idx) => {
+        const paid = byPerson[p], share = shares[idx], bal = paid - share;
+        const cls = bal>0 ? "green" : (bal<0 ? "red" : "");
+        return `
+          <tr>
+            <td><strong>${esc(p)}</strong></td>
+            <td class="right">${fmtNum(paid)}</td>
+            <td class="right">${fmtNum(share)}</td>
+            <td class="right ${cls}">${bal===0 ? "0,00 €" : fmtNum(bal)}</td>
+          </tr>
+        `;
+      }).join("");
+
+      elTotalPaid.textContent = fmtNum(totalCents);
+      elTotalShare.textContent = fmtNum(totalCents);
+      elRoundingNote.textContent = remainder>0
+        ? `Hinweis: Wegen Cent-Rundung erhalten die ersten ${remainder} Personen in der Liste 1 Cent höheren Anteil.`
+        : "";
+
+      const transfers = computeSettlements(balances);
+      elSettlements.innerHTML = transfers.length===0
+        ? `<div class="empty">Alles ausgeglichen – niemand muss mehr überweisen.</div>`
+        : transfers.map(t => `
+          <div class="settlement-item">
+            <div class="flex">
+              <strong>${esc(t.from)}</strong><span class="muted">→</span><strong>${esc(t.to)}</strong>
+            </div>
+            <div class="right nowrap"><span class="orange">${fmtNum(t.amountCents)}</span></div>
+          </div>
+        `).join("");
+    }
+
+    // Events
+    elAdd.addEventListener("click", addExpense);
+    elAmount.addEventListener("keydown", e => { if (e.key === "Enter") addExpense(); });
+    elWipe.addEventListener("click", wipeAll);
+    elExport.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(expenses, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "kroatien-kosten-backup.json";
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    });
+  
+    // Share link: copies URL with ?trip=<TRIP_ID>
+    const elShare = document.getElementById("shareLinkBtn");
+    if (elShare){
+      elShare.addEventListener("click", async () => {
+        const url = new URL(location.href);
+        url.searchParams.set("trip", TRIP_ID);
+        url.hash = "";
+        try {
+          await navigator.clipboard.writeText(url.toString());
+          elShare.textContent = "Link kopiert ✓";
+          setTimeout(()=>{ elShare.textContent = "Link kopieren"; }, 2000);
+        } catch {
+          prompt("URL kopieren:", url.toString());
+        }
+      });
+    }
+
+</script>
+</body>
+</html>
